@@ -9,18 +9,29 @@ if [ -f "$BASE_PATH/libmicroros/libmicroros.a" ]; then
     echo "Delete $MICROROS_LIBRARY_FOLDER/libmicroros/ for rebuild."
     exit 0
 fi
-######## Trying to retrieve CFLAGS ########
-export RET_CFLAGS=$(find /project -type f -name *.mk -exec cat {} \; | python3 $BASE_PATH/library_generation/extract_flags.py)
-RET_CODE=$?
-
-if [ $RET_CODE = "0" ]; then
-    echo "Found CFLAGS:"
+######## Configuring CFLAGS ########
+# A project-specific wrapper can supply the exact target ABI.  This is more
+# reliable than scraping generated IDE makefiles, which may be stale, absent,
+# or belong to a different board.
+if [ -n "${MICROROS_RET_CFLAGS:-}" ]; then
+    export RET_CFLAGS="$MICROROS_RET_CFLAGS"
+    echo "Using supplied CFLAGS:"
     echo "-------------"
-    echo $RET_CFLAGS
+    echo "$RET_CFLAGS"
     echo "-------------"
 else
-    echo "Error retrieving croscompiler flags"
-    exit 1;
+    export RET_CFLAGS=$(find /project -type f -name '*.mk' -exec cat {} \; | python3 "$BASE_PATH/library_generation/extract_flags.py")
+    RET_CODE=$?
+
+    if [ "$RET_CODE" = "0" ]; then
+        echo "Found CFLAGS:"
+        echo "-------------"
+        echo "$RET_CFLAGS"
+        echo "-------------"
+    else
+        echo "Error retrieving cross-compiler flags"
+        exit 1
+    fi
 fi
 
 ######## Init ########
@@ -101,7 +112,8 @@ cd firmware
 echo "" > $BASE_PATH/libmicroros/built_packages
 for f in $(find $(pwd) -name .git -type d); do pushd $f > /dev/null; echo $(git config --get remote.origin.url) $(git rev-parse HEAD) >> $BASE_PATH/libmicroros/built_packages; popd > /dev/null; done;
 
-######## Fix permissions ########
-sudo chmod -R 777 $BASE_PATH/libmicroros/
-sudo chmod -R 777 $BASE_PATH/libmicroros/include/
-sudo chmod -R 777 $BASE_PATH/libmicroros/libmicroros.a
+######## Return generated artifacts to the invoking host user ########
+chmod -R a+rX,u+w "$BASE_PATH/libmicroros/"
+if [ -n "${MICROROS_HOST_UID:-}" ] && [ -n "${MICROROS_HOST_GID:-}" ]; then
+    chown -R "${MICROROS_HOST_UID}:${MICROROS_HOST_GID}" "$BASE_PATH/libmicroros/"
+fi
